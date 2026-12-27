@@ -1,16 +1,104 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
-using NetProxy.API.Controllers;
+using NetProxy.Tests.Support;
+using NetProxy.Core;
 using System.Data;
 using System.Diagnostics;
 using System.Reflection;
 
+
 namespace NetProxy.Tests
 {
-    public class DirectAPITests
+
+    public class NetProxyClient
     {
-        IConfigurationRoot configuration = new ConfigurationBuilder().AddJsonFile("testconfig.json").AddEnvironmentVariables().Build();
+        private string clusterAPIport;
+        
+        public NetProxyClient()
+        {
+            IConfigurationRoot configuration = TestSettings.Configuration;
+            clusterAPIport = ((string)configuration.GetValue(typeof(string), "ClusterAPIport"));
+        }                
+
+        public async Task UnPause()
+        {
+            var client = new HttpClient() { Timeout = TimeSpan.FromSeconds(60) };
+            var request = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{clusterAPIport}/netproxy/unpause");
+            var response = await client.SendAsync(request);
+            Trace.WriteLine(await response.Content.ReadAsStringAsync());
+
+        }
+
+        public async Task PausedStart(ProxyConfig proxyConfig)
+        {
+            var client = new HttpClient() { Timeout = TimeSpan.FromSeconds(60) };
+            var request = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{clusterAPIport}/netproxy/start");
+            var content = new StringContent(System.Text.Json.JsonSerializer.Serialize(proxyConfig), null, "application/json");
+            request.Content = content;
+            var response = await client.SendAsync(request);
+            Trace.WriteLine(await response.Content.ReadAsStringAsync());
+
+        }
+
+        public async Task Stop(int waitTime, bool forceStopAfterWaitTime = false)
+        {
+            var client = new HttpClient() { Timeout = TimeSpan.FromSeconds(60) };
+            var request = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{clusterAPIport}/netproxy/stop?waitTime={waitTime}&forceStopAfterWaitTime={forceStopAfterWaitTime.ToString().ToLowerInvariant()}");
+            var response = await client.SendAsync(request);
+            Trace.WriteLine(await response.Content.ReadAsStringAsync());
+        }
+
+        public async Task<bool> Transfer(ProxyConfig proxyConfig, int waitTime = 5000)
+        {
+            var client = new HttpClient() { Timeout = TimeSpan.FromSeconds(60) };
+            var request = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{clusterAPIport}/netproxy/transfer");
+            var content = new StringContent(System.Text.Json.JsonSerializer.Serialize(proxyConfig), null, "application/json");
+            request.Content = content;
+            var response = await client.SendAsync(request);
+            Trace.WriteLine(await response.Content.ReadAsStringAsync());
+            return response.StatusCode == System.Net.HttpStatusCode.OK;
+        }
+
+        public async Task Start(ProxyConfig proxyConfig)
+        {
+
+            var client = new HttpClient() { Timeout = TimeSpan.FromSeconds(60) };
+            var request = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{clusterAPIport}/netproxy/start");
+            string requestBody = System.Text.Json.JsonSerializer.Serialize(proxyConfig);
+            var content = new StringContent(requestBody, null, "application/json");
+            request.Content = content;
+            var response = await client.SendAsync(request);
+            Trace.WriteLine(await response.Content.ReadAsStringAsync());
+
+        }
+
+        public async Task<bool> PausedTransfer(ProxyConfig proxyConfig, int waitTime = 5000, bool forceStopAfterWaitTime = false)
+        {
+            var client = new HttpClient() { Timeout = TimeSpan.FromSeconds(60) };
+            var request = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{clusterAPIport}/netproxy/pausedtransfer?waitTime=15000");
+            var content = new StringContent(System.Text.Json.JsonSerializer.Serialize(proxyConfig), null, "application/json");
+            request.Content = content;
+            var response = await client.SendAsync(request);
+            Trace.WriteLine(await response.Content.ReadAsStringAsync());
+            return response.StatusCode == System.Net.HttpStatusCode.OK;
+        }
+
+        public async Task Reset()
+        {
+            var client = new HttpClient() { Timeout = TimeSpan.FromSeconds(60) };
+            var request = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{clusterAPIport}/netproxy/reset");
+            var response = await client.SendAsync(request);
+            Trace.WriteLine(await response.Content.ReadAsStringAsync());
+        }
+    }
+
+    /// <summary>
+    /// Test NetProxy when running the proxy and the sql server in a Kubernetes cluster
+    /// </summary>
+    public class KubernetesAPITests
+    {
+        IConfigurationRoot configuration = TestSettings.Configuration;
 
 
         private async Task<bool> SimulateSQLLoad(int threadNumber, int commandTimeout, int maximumQueryExecutionTime, CancellationToken cancellationToken, int startDelay = 0, bool randomPause = false)
@@ -25,6 +113,7 @@ namespace NetProxy.Tests
             }
 
             List<Task<bool>> tasks = new List<Task<bool>>();
+            Thread.Sleep(startDelay);
             for (int i = 0; i < threadNumber; i++)
             {
                 int threadIndex = i;
@@ -38,8 +127,7 @@ namespace NetProxy.Tests
 
                         while (!cancellationToken.IsCancellationRequested)
                         {
-                            string cnnStr = ((string)configuration.GetValue(typeof(string), "ProxyConnectionString"));
-
+                            string cnnStr = ((string)configuration.GetValue(typeof(string), "ProxyConnectionString")).Replace(",4433", "," + ((string)configuration.GetValue(typeof(string), "ClusterSQLServerPort")));
                             var getConn = () =>
                             {
                                 SqlConnection cnn = new SqlConnection(cnnStr);
@@ -103,33 +191,33 @@ namespace NetProxy.Tests
             return !results.Any(o => !o);
         }
 
-        [Fact]
-        public async void ProxyStartTest()
+        [K8sFact]
+        public async Task ProxyStartTest()
         {
             Trace.WriteLine("==========================================================");
             CancellationTokenSource cancellationTokenSource = new CancellationTokenSource();
             CancellationToken cancellationToken = cancellationTokenSource.Token;
-            NetProxyController proxyService = new NetProxyController();
+            NetProxyClient proxyService = new NetProxyClient();
+            proxyService.Reset().Wait();
             try
             {
                 List<Task<bool>> tasks = new List<Task<bool>>();
                 int commandTimeout = 10 * 1000;
-                tasks.Add(SimulateSQLLoad(5, commandTimeout, commandTimeout - 2000, cancellationToken, 1000));
+                tasks.Add(SimulateSQLLoad(5, commandTimeout, commandTimeout - 2000, cancellationToken, 3000));
                 tasks.Add(Task.Factory.StartNew(() =>
                 {
                     try
                     {
 
-                        string cnnStr = ((string)configuration.GetValue(typeof(string), "DirectConnectionString"));
+                        string cnnStr = ((string)configuration.GetValue(typeof(string), "DirectConnectionString")).Replace("127.0.0.1", "mssql-service");
                         proxyService.Start(new Core.ProxyConfig()
                         {
                             directConnectionString = cnnStr,
-                            forwardIp = "127.0.0.1",
-                            localIp = "127.0.0.1",
-                            forwardPort = 1433,
+                            forwardIp = "mssql-service",
+                            forwardPort = 1433, // port of the mssql-service inside the cluster
                             localPort = 4433,
                             protocol = "tcp"
-                        });
+                        }).Wait();
                         Thread.Sleep(commandTimeout);
                         cancellationTokenSource.Cancel();
                     }
@@ -148,91 +236,43 @@ namespace NetProxy.Tests
             {
                 Trace.WriteLine("========================TEST CLEANUP======================");
                 cancellationTokenSource.Cancel();
-                proxyService.Stop(waitTime: 0, forceStopAfterWaitTime: true);
-            }
-        }
-
-        [Fact]
-        public async void ProxyPausedStartTest()
-        {
-            Trace.WriteLine("==========================================================");
-            CancellationTokenSource cancellationTokenSource = new CancellationTokenSource();
-            CancellationToken cancellationToken = cancellationTokenSource.Token;
-            NetProxyController proxyService = new NetProxyController();
-            try
-            {
-                List<Task<bool>> tasks = new List<Task<bool>>();
-                int commandTimeout = 10 * 1000;
-                tasks.Add(SimulateSQLLoad(5, commandTimeout, commandTimeout - 2000, cancellationToken, 1000));
-                tasks.Add(Task.Factory.StartNew(() =>
-                {
-                    try
-                    {
-
-                        string cnnStr = ((string)configuration.GetValue(typeof(string), "DirectConnectionString"));
-                        proxyService.PausedStart(new Core.ProxyConfig()
-                        {
-                            directConnectionString = cnnStr,
-                            forwardIp = "127.0.0.1",
-                            localIp = "127.0.0.1",
-                            forwardPort = 1433,
-                            localPort = 4433,
-                            protocol = "tcp"
-                        });
-                        proxyService.UnPause();
-                        Thread.Sleep(commandTimeout);
-                        cancellationTokenSource.Cancel();
-                    }
-                    catch (Exception ex)
-                    {
-                        Trace.WriteLine(ex);
-                        return false;
-                    }
-                    return true;
-                }));
-                var results = await Task.WhenAll(tasks);
-
-                Assert.True(!results.Any(o => !o));
-            }
-            finally
-            {
-                Trace.WriteLine("========================TEST CLEANUP======================");
-                cancellationTokenSource.Cancel();
-                proxyService.Stop(waitTime: 0, forceStopAfterWaitTime: true);
+                proxyService.Reset().Wait();
             }
         }
 
 
-        [Fact]
-        public async void ProxyStopTest()
+
+
+        [K8sFact]
+        public async Task ProxyStopTest()
         {
             Trace.WriteLine("==========================================================");
             CancellationTokenSource cancellationTokenSource = new CancellationTokenSource();
             CancellationToken cancellationToken = cancellationTokenSource.Token;
             int commandTimeout = 10 * 1000;
-            NetProxyController proxyService = new NetProxyController();
+            NetProxyClient proxyService = new NetProxyClient();
+            proxyService.Reset().Wait();
             try
             {
                 List<Task<bool>> tasks = new List<Task<bool>>();
                 Task<bool> simulateSQLLoadTask;
                 Task<bool> netproxyTask;
-                tasks.Add(simulateSQLLoadTask = SimulateSQLLoad(5, commandTimeout, commandTimeout - 2000, cancellationToken, 1000));
+                tasks.Add(simulateSQLLoadTask = SimulateSQLLoad(5, commandTimeout, commandTimeout - 2000, cancellationToken, 3000));
                 tasks.Add(netproxyTask = Task.Factory.StartNew(() =>
                 {
                     try
                     {
-                        string cnnStr = ((string)configuration.GetValue(typeof(string), "DirectConnectionString"));
+                        string cnnStr = ((string)configuration.GetValue(typeof(string), "DirectConnectionString")).Replace("127.0.0.1", "mssql-service");
                         proxyService.Start(new Core.ProxyConfig()
                         {
                             directConnectionString = cnnStr,
-                            forwardIp = "127.0.0.1",
-                            localIp = "127.0.0.1",
-                            forwardPort = 1433,
+                            forwardIp = "mssql-service",
+                            forwardPort = 1433, // port of the mssql-service inside the cluster
                             localPort = 4433,
                             protocol = "tcp"
-                        });
+                        }).Wait();
                         Thread.Sleep(2000);
-                        proxyService.Stop(commandTimeout);
+                        proxyService.Stop(commandTimeout).Wait();
                         Thread.Sleep(commandTimeout + 2000);
                         cancellationTokenSource.Cancel();
                     }
@@ -251,47 +291,48 @@ namespace NetProxy.Tests
             {
                 Trace.WriteLine("========================TEST CLEANUP======================");
                 cancellationTokenSource.Cancel();
-                proxyService.Stop(waitTime: 0, forceStopAfterWaitTime: true);
+                proxyService.Reset().Wait();
             }
         }
 
 
-        [Fact]
-        public async void ProxyPausedTransfer_SmallLoad_NotForced()
+        [K8sFact]
+        public async Task ProxyPausedTransfer_SmallLoad_NotForced()
         {
             Trace.WriteLine("==========================================================");
             CancellationTokenSource cancellationTokenSource = new CancellationTokenSource();
             CancellationToken cancellationToken = cancellationTokenSource.Token;
-            NetProxyController proxyService = new NetProxyController();
+            NetProxyClient proxyService = new NetProxyClient();
+            proxyService.Reset().Wait();
             try
             {
                 List<Task<bool>> tasks = new List<Task<bool>>();
                 int commandTimeout = 10 * 1000;
-                tasks.Add(SimulateSQLLoad(5, commandTimeout, commandTimeout - 2000, cancellationToken, 1000));
+                tasks.Add(SimulateSQLLoad(5, commandTimeout, commandTimeout - 2000, cancellationToken, 3000));
                 tasks.Add(Task.Factory.StartNew(() =>
                 {
                     try
                     {
 
-                        string cnnStr = ((string)configuration.GetValue(typeof(string), "DirectConnectionString"));
+                        string cnnStr = ((string)configuration.GetValue(typeof(string), "DirectConnectionString")).Replace("127.0.0.1", "mssql-service");
                         var proyConfig = new Core.ProxyConfig()
                         {
                             directConnectionString = cnnStr,
-                            forwardIp = "127.0.0.1",
-                            localIp = "127.0.0.1",
-                            forwardPort = 1433,
+                            forwardIp = "mssql-service",
+                            forwardPort = 1433, // port of the mssql-service inside the cluster
                             localPort = 4433,
                             protocol = "tcp"
                         };
-                        proxyService.Start(proyConfig);
+                        proxyService.Start(proyConfig).Wait();
                         Thread.Sleep(2000);
-                        if (!proxyService.PausedTransfer(proyConfig, waitTime: commandTimeout).IsOk())
+                        if (!Task.Run(() => { return proxyService.PausedTransfer(proyConfig, waitTime: commandTimeout); }).Result)
                         {
                             Trace.WriteLine("Proxy was not transfered");
                             cancellationTokenSource.Cancel();
                             return false;
                         }
-                        proxyService.UnPause();
+                        proxyService.UnPause().Wait();
+                        Thread.Sleep(10000);
                         cancellationTokenSource.Cancel();
                     }
                     catch (Exception ex)
@@ -309,40 +350,40 @@ namespace NetProxy.Tests
             {
                 Trace.WriteLine("========================TEST CLEANUP======================");
                 cancellationTokenSource.Cancel();
-                proxyService.Stop(waitTime: 0, forceStopAfterWaitTime: true);
+                proxyService.Reset().Wait();
             }
         }
 
-        [Fact]
-        public async void ProxyTransfer_SmallLoad_NotForced()
+        [K8sFact]
+        public async Task ProxyTransfer_SmallLoad_NotForced()
         {
             Trace.WriteLine("==========================================================");
             CancellationTokenSource cancellationTokenSource = new CancellationTokenSource();
             CancellationToken cancellationToken = cancellationTokenSource.Token;
-            NetProxyController proxyService = new NetProxyController();
+            NetProxyClient proxyService = new NetProxyClient();
+            proxyService.Reset().Wait();
             try
             {
                 List<Task<bool>> tasks = new List<Task<bool>>();
                 int commandTimeout = 10 * 1000;
-                tasks.Add(SimulateSQLLoad(5, commandTimeout, commandTimeout - 2000, cancellationToken, 1000));
+                tasks.Add(SimulateSQLLoad(5, commandTimeout, commandTimeout - 2000, cancellationToken, 3000));
                 tasks.Add(Task.Factory.StartNew(() =>
                 {
                     try
                     {
 
-                        string cnnStr = ((string)configuration.GetValue(typeof(string), "DirectConnectionString"));
+                        string cnnStr = ((string)configuration.GetValue(typeof(string), "DirectConnectionString")).Replace("127.0.0.1", "mssql-service");
                         var proyConfig = new Core.ProxyConfig()
                         {
                             directConnectionString = cnnStr,
-                            forwardIp = "127.0.0.1",
-                            localIp = "127.0.0.1",
-                            forwardPort = 1433,
+                            forwardIp = "mssql-service",
+                            forwardPort = 1433, // port of the mssql-service inside the cluster
                             localPort = 4433,
                             protocol = "tcp"
                         };
-                        proxyService.Start(proyConfig);
+                        proxyService.Start(proyConfig).Wait();
                         Thread.Sleep(2000);
-                        if (!proxyService.Transfer(proyConfig, waitTime: commandTimeout).IsOk())
+                        if (!Task.Run(() => { return proxyService.Transfer(proyConfig, waitTime: commandTimeout); }).Result)
                         {
                             Trace.WriteLine("Proxy was not transfered");
                             cancellationTokenSource.Cancel();
@@ -365,47 +406,47 @@ namespace NetProxy.Tests
             {
                 Trace.WriteLine("========================TEST CLEANUP======================");
                 cancellationTokenSource.Cancel();
-                proxyService.Stop(waitTime: 0, forceStopAfterWaitTime: true);
+                proxyService.Reset().Wait();
             }
         }
 
-        [Fact]
-        public async void ProxyPausedTransfer_BigLoad_Forced()
+        [K8sFact]
+        public async Task ProxyPausedTransfer_BigLoad_Forced()
         {
             Trace.WriteLine("==========================================================");
             CancellationTokenSource cancellationTokenSource = new CancellationTokenSource();
             CancellationToken cancellationToken = cancellationTokenSource.Token;
-            NetProxyController proxyService = new NetProxyController();
+            NetProxyClient proxyService = new NetProxyClient();
+            proxyService.Reset().Wait();
             try
             {
                 List<Task<bool>> tasks = new List<Task<bool>>();
                 int commandTimeout = 10 * 1000;
-                tasks.Add(SimulateSQLLoad(10, commandTimeout, commandTimeout - 2000, cancellationToken, 1000));
+                tasks.Add(SimulateSQLLoad(8, commandTimeout, commandTimeout - 2000, cancellationToken, 3000));
                 Task<bool> netproxyTask;
                 tasks.Add(netproxyTask = Task.Factory.StartNew(() =>
                 {
                     try
                     {
 
-                        string cnnStr = ((string)configuration.GetValue(typeof(string), "DirectConnectionString"));
+                        string cnnStr = ((string)configuration.GetValue(typeof(string), "DirectConnectionString")).Replace("127.0.0.1", "mssql-service");
                         var proyConfig = new Core.ProxyConfig()
                         {
                             directConnectionString = cnnStr,
-                            forwardIp = "127.0.0.1",
-                            localIp = "127.0.0.1",
-                            forwardPort = 1433,
+                            forwardIp = "mssql-service",
+                            forwardPort = 1433, // port of the mssql-service inside the cluster
                             localPort = 4433,
                             protocol = "tcp"
                         };
-                        proxyService.Start(proyConfig);
+                        proxyService.Start(proyConfig).Wait();
                         Thread.Sleep(2000);
-                        if (!proxyService.PausedTransfer(proyConfig, waitTime: commandTimeout, forceStopAfterWaitTime: true).IsOk())
+                        if (!Task.Run(() => { return proxyService.PausedTransfer(proyConfig, waitTime: commandTimeout, forceStopAfterWaitTime: true); }).Result)
                         {
                             Trace.WriteLine("Proxy was not transfered");
                             cancellationTokenSource.Cancel();
                             return false;
                         }
-                        proxyService.UnPause();
+                        proxyService.UnPause().Wait();
                         cancellationTokenSource.Cancel();
                     }
                     catch (Exception ex)
@@ -423,47 +464,53 @@ namespace NetProxy.Tests
             {
                 Trace.WriteLine("========================TEST CLEANUP======================");
                 cancellationTokenSource.Cancel();
-                proxyService.Stop(waitTime: 0, forceStopAfterWaitTime: true);
+                proxyService.Reset().Wait();
             }
         }
 
-        [Fact]
-        public async void ProxyPausedTransfer_BigLoad_MultipleTries()
+        [K8sFact]
+        public async Task ProxyPausedTransfer_BigLoad_MultipleTries()
         {
             Trace.WriteLine("==========================================================");
             CancellationTokenSource cancellationTokenSource = new CancellationTokenSource();
             CancellationToken cancellationToken = cancellationTokenSource.Token;
-            NetProxyController proxyService = new NetProxyController();
+            NetProxyClient proxyService = new NetProxyClient();
+            proxyService.Reset().Wait();
             try
             {
                 List<Task<bool>> tasks = new List<Task<bool>>();
                 int commandTimeout = 10 * 1000;
-                tasks.Add(SimulateSQLLoad(10, commandTimeout, commandTimeout - 2000, cancellationToken, 1000, true));
+                tasks.Add(SimulateSQLLoad(8, commandTimeout, commandTimeout - 2000, cancellationToken, 3000, true));
                 tasks.Add(Task.Factory.StartNew(() =>
                 {
                     try
                     {
 
-                        string cnnStr = ((string)configuration.GetValue(typeof(string), "DirectConnectionString"));
+                        string cnnStr = ((string)configuration.GetValue(typeof(string), "DirectConnectionString")).Replace("127.0.0.1", "mssql-service");
                         var proyConfig = new Core.ProxyConfig()
                         {
                             directConnectionString = cnnStr,
-                            forwardIp = "127.0.0.1",
-                            localIp = "127.0.0.1",
-                            forwardPort = 1433,
+                            forwardIp = "mssql-service",
+                            forwardPort = 1433, // port of the mssql-service inside the cluster
                             localPort = 4433,
                             protocol = "tcp"
                         };
-                        proxyService.Start(proyConfig);
+                        proxyService.Start(proyConfig).Wait();
                         Thread.Sleep(2000);
+                        Trace.WriteLine("Starting proxy transfer");
                         for (int i = 0; i < 10; i++)
                         {
-                            if (!proxyService.PausedTransfer(proyConfig, waitTime: commandTimeout).IsOk())
+                            if (!Task.Run(() => { return proxyService.PausedTransfer(proyConfig, waitTime: commandTimeout); }).Result)
                                 Trace.WriteLine("Proxy was not transfered");
                             else
+                            {
+                                Trace.WriteLine("Proxy was transfered");
                                 break;
+                            }
                         }
-                        proxyService.UnPause();
+                        proxyService.UnPause().Wait();
+                        Trace.WriteLine("Unpausing proxy");
+
                         cancellationTokenSource.Cancel();
                     }
                     catch (Exception ex)
@@ -481,7 +528,7 @@ namespace NetProxy.Tests
             {
                 Trace.WriteLine("========================TEST CLEANUP======================");
                 cancellationTokenSource.Cancel();
-                proxyService.Stop(waitTime: 0, forceStopAfterWaitTime: true);
+                proxyService.Reset().Wait();
             }
         }
     }

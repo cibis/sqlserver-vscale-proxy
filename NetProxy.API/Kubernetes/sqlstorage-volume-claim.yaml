@@ -1,10 +1,11 @@
-#kubectl apply -f sqlstorage-volume-claim.yaml
+# kubectl -n vscale-proxy apply -f sqlstorage-volume-claim.yaml
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: mssql-data
 spec:
   storageClassName: manual
+  volumeName: mssql-vscale-pv   # bind to the volume above, not to any other "manual" volume in the cluster
   accessModes:
     - ReadWriteOnce
   resources:

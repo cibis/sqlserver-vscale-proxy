@@ -1,8 +1,8 @@
-#kubectl apply -f sqlstorage-volume.yaml
+# kubectl apply -f sqlstorage-volume.yaml
 apiVersion: v1
 kind: PersistentVolume
 metadata:
-  name: azure-disk
+  name: mssql-vscale-pv
   labels:
     type: local
 spec:

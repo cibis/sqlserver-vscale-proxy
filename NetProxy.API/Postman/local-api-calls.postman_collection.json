@@ -13,7 +13,7 @@
 				"header": [],
 				"body": {
 					"mode": "raw",
-					"raw": "{\r\n    \"localPort\": 4433,\r\n    \"protocol\": \"tcp\",\r\n    \"forwardIp\": \"127.0.0.1\",\r\n    \"forwardPort\": 1433,\r\n    \"dbConnectionString\": \"data source=127.0.0.1,1433;initial catalog=master;persist security info=True;user id=test_user;pwd=test_user_password\"\r\n}",
+					"raw": "{\n    \"localPort\": 4433,\n    \"protocol\": \"tcp\",\n    \"forwardIp\": \"127.0.0.1\",\n    \"forwardPort\": 1433\n}",
 					"options": {
 						"raw": {
 							"language": "json"
@@ -42,7 +42,7 @@
 				"header": [],
 				"body": {
 					"mode": "raw",
-					"raw": "{\r\n    \"localPort\": 4433,\r\n    \"protocol\": \"tcp\",\r\n    \"forwardIp\": \"127.0.0.1\",\r\n    \"forwardPort\": 1433,\r\n    \"dbConnectionString\": \"data source=127.0.0.1,1433;initial catalog=master;persist security info=True;user id=test_user;pwd=test_user_password\"\r\n}",
+					"raw": "{\n    \"localPort\": 4433,\n    \"protocol\": \"tcp\",\n    \"forwardIp\": \"127.0.0.1\",\n    \"forwardPort\": 1433\n}",
 					"options": {
 						"raw": {
 							"language": "json"
@@ -71,7 +71,7 @@
 				"header": [],
 				"body": {
 					"mode": "raw",
-					"raw": "{\r\n    \"localPort\": 4433,\r\n    \"protocol\": \"tcp\",\r\n    \"forwardIp\": \"127.0.0.1\",\r\n    \"forwardPort\": 1433,\r\n    \"dbConnectionString\": \"data source=127.0.0.1,1433;initial catalog=master;persist security info=True;user id=test_user;pwd=test_user_password\"\r\n}",
+					"raw": "{\n    \"localPort\": 4433,\n    \"protocol\": \"tcp\",\n    \"forwardIp\": \"127.0.0.1\",\n    \"forwardPort\": 1433\n}",
 					"options": {
 						"raw": {
 							"language": "json"
@@ -100,7 +100,7 @@
 				"header": [],
 				"body": {
 					"mode": "raw",
-					"raw": "{\r\n    \"localPort\": 4433,\r\n    \"protocol\": \"tcp\",\r\n    \"forwardIp\": \"127.0.0.1\",\r\n    \"forwardPort\": 1433,\r\n    \"dbConnectionString\": \"data source=127.0.0.1,1433;initial catalog=master;persist security info=True;user id=test_user;pwd=test_user_password\"\r\n}",
+					"raw": "{\n    \"localPort\": 4433,\n    \"protocol\": \"tcp\",\n    \"forwardIp\": \"127.0.0.1\",\n    \"forwardPort\": 1433\n}",
 					"options": {
 						"raw": {
 							"language": "json"
@@ -131,7 +131,7 @@
 		{
 			"name": "stop",
 			"request": {
-				"method": "GET",
+				"method": "POST",
 				"header": [],
 				"url": {
 					"raw": "http://localhost:8080/netproxy/stop",
@@ -151,7 +151,7 @@
 		{
 			"name": "unpause",
 			"request": {
-				"method": "GET",
+				"method": "POST",
 				"header": [],
 				"url": {
 					"raw": "http://localhost:8080/netproxy/unpause",
@@ -163,6 +163,26 @@
 					"path": [
 						"netproxy",
 						"unpause"
+					]
+				}
+			},
+			"response": []
+		},
+		{
+			"name": "status",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "http://localhost:8080/netproxy/status",
+					"protocol": "http",
+					"host": [
+						"localhost"
+					],
+					"port": "8080",
+					"path": [
+						"netproxy",
+						"status"
 					]
 				}
 			},

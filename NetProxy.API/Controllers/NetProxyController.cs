@@ -1,233 +1,70 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Net;
-using System.Text;
-using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
-using NetProxy;
-using Microsoft.AspNetCore.Mvc.Formatters;
 using NetProxy.Core;
-using System.Diagnostics;
-using System.Diagnostics.Eventing.Reader;
-using Microsoft.AspNetCore.Http;
 
 namespace NetProxy.API.Controllers
 {
-
-    public static class ResultExtensions
-    {
-        public static bool IsOk(this IActionResult result)
-        {
-            return (result is StatusCodeResult && ((StatusCodeResult)result).StatusCode == StatusCodes.Status200OK) || (result is ObjectResult && ((ObjectResult)result).StatusCode == StatusCodes.Status200OK);
-        }
-    }
-
-
     [ApiController]
     [Route("[controller]")]
     public class NetProxyController : ControllerBase
     {
-        private static object _criticalLock = new object();
+        private const int MaxWaitTime = 10 * 60 * 1000;
+        private readonly ProxyManager _manager;
 
-        [HttpPost]
-        [Route("start")]
-        public IActionResult Start([FromBody]ProxyConfig config)
-        {
-            
-            if (ProxyFactory.Proxies.Count > 0)
-            {
-                Trace.WriteLine("Service is still running");
-                return BadRequest("Service is still running");
-            }
-            ProxyFactory.Proxies.Clear();
-            ProxyPause.WaitHandle.Set();
-            ProxyFactory.ProxyFromConfig(config);
+        public NetProxyController(ProxyManager manager) => _manager = manager;
 
-            Trace.WriteLine("SQL proxy STARTED");
-            return Ok("SQL proxy STARTED");
-        }
+        [HttpGet("status")]
+        public IActionResult Status() => Ok(new { paused = _manager.IsPaused, running = _manager.IsRunning, proxies = _manager.GetStatus() });
 
-        [HttpPost]
-        [Route("pausedstart")]
-        public IActionResult PausedStart([FromBody] ProxyConfig config)
-        {
-            
-            if (ProxyFactory.Proxies.Count > 0)
-            {
-                Trace.WriteLine("Service is still running");
-                return BadRequest("Service is still running");
-            }
-            ProxyFactory.Proxies.Clear();
+        [HttpPost("start")]
+        public async Task<IActionResult> Start([FromBody] ProxyConfig config) =>
+            ToActionResult(await _manager.StartAsync(config));
 
-            new Thread(() =>
-            {
-                try
-                {
-                    ProxyPause.WaitHandle.Reset();
+        [HttpPost("pausedstart")]
+        public async Task<IActionResult> PausedStart([FromBody] ProxyConfig config) =>
+            ToActionResult(await _manager.StartAsync(config, paused: true));
 
-                    ProxyFactory.ProxyFromConfig(config);
-                }
-                catch { }
-            }).Start();
-
-            Trace.WriteLine("SQL proxy STARTED");
-            return Ok("SQL proxy STARTED");
-        }
-
-        [HttpGet]
-        [Route("unpause")]
+        [HttpPost("unpause")]
         public IActionResult UnPause()
         {
-            ProxyPause.WaitHandle.Set();
-            Trace.WriteLine("SQL proxy UNPAUSED");
+            _manager.Unpause();
             return Ok("SQL proxy UNPAUSED");
         }
 
-        private async Task<bool> StopProxies(int waitTime, bool forceStopAfterWaitTime = false)
+        [HttpPost("stop")]
+        public async Task<IActionResult> Stop(int waitTime = 5000, bool forceStopAfterWaitTime = false)
         {
-            Trace.WriteLine($"Trying to stop proxies {ProxyFactory.Proxies.Count}");
-            foreach (var p in ProxyFactory.Proxies)
-            {
-                if (!p.Stop(waitTime, forceStopAfterWaitTime))
-                {
-                    Trace.WriteLine("Failed to stop proxies");
-                    return false;
-                }
-            }
-            while (ProxyFactory.Proxies.Any(o => !o.FullyStopped))
-            {
-                await Task.Delay(1000);
-            }
-            Trace.WriteLine("All proxies FULLY STOPPED");
-            ProxyFactory.Proxies.Clear();
-            return true;
+            if (!ValidWait(waitTime)) return WaitProblem();
+            return ToActionResult(await _manager.StopAsync(waitTime, forceStopAfterWaitTime));
         }
 
+        [HttpPost("reset")]
+        public async Task<IActionResult> Reset() =>
+            ToActionResult(await _manager.ResetAsync());
 
-        [HttpGet]
-        [Route("stop")]
-        public IActionResult Stop(int waitTime = 5000, bool forceStopAfterWaitTime = false)
+        [HttpPost("transfer")]
+        public async Task<IActionResult> Transfer([FromBody] ProxyConfig config, int waitTime = 5000, bool forceStopAfterWaitTime = false)
         {
-            Trace.WriteLine($"SQL proxy starting stop waitTime: {waitTime}");
-            ProxyPause.WaitHandle.Set();
-            if (ProxyFactory.Proxies.Count > 0)
-            {
-                if (!Task.Run(() => StopProxies(waitTime, forceStopAfterWaitTime)).Result)
-                {
-                    Trace.WriteLine("SQL proxy FAILED to stop");
-                    return BadRequest("SQL proxy FAILED to stop");
-                }
-            }
-            
-            Trace.WriteLine("SQL proxy STOPPED");
-            return Ok("SQL proxy STOPPED");
+            if (!ValidWait(waitTime)) return WaitProblem();
+            return ToActionResult(await _manager.TransferAsync(config, waitTime, forceStopAfterWaitTime));
         }
 
-        [HttpGet]
-        [Route("reset")]
-        public IActionResult Reset()
+        [HttpPost("pausedtransfer")]
+        public async Task<IActionResult> PausedTransfer([FromBody] ProxyConfig config, int waitTime = 5000, bool forceStopAfterWaitTime = false)
         {
-            Trace.WriteLine($"SQL proxy reset");
-            ProxyPause.WaitHandle.Set();
-            if (ProxyFactory.Proxies.Count > 0)
-            {
-                if (!Task.Run(() => StopProxies(0, true)).Result)
-                {
-                    Trace.WriteLine("SQL proxy FAILED to stop");
-                    return BadRequest("SQL proxy FAILED to stop");
-                }
-            }
-
-            Trace.WriteLine("SQL proxy was reset");
-            return Ok("SQL proxy was reset");
+            if (!ValidWait(waitTime)) return WaitProblem();
+            return ToActionResult(await _manager.TransferAsync(config, waitTime, forceStopAfterWaitTime, paused: true));
         }
 
+        private static bool ValidWait(int waitTime) => waitTime >= 0 && waitTime <= MaxWaitTime;
 
-        [HttpPost]
-        [Route("transfer")]
-        public IActionResult Transfer([FromBody] ProxyConfig config, int waitTime = 5000, bool forceStopAfterWaitTime = false)
+        private IActionResult WaitProblem() => BadRequest($"waitTime must be between 0 and {MaxWaitTime} ms.");
+
+        private IActionResult ToActionResult(OperationResult result) => result.Status switch
         {
-            bool failed = false;
-            if (Monitor.TryEnter(_criticalLock, new TimeSpan(0, 0, 1)))
-            {
-                try
-                {
-                    if (Stop(waitTime, forceStopAfterWaitTime).IsOk())
-                    {
-                        Start(config);
-                        Trace.WriteLine("SQL proxy TRANSFERRED");
-                    }
-                    else
-                    {
-                        Trace.WriteLine("SQL proxy FAILED TO TRANSFERRED");
-                        failed = true;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    failed = true;
-                    Trace.WriteLine($" {ex.Message} {ex.StackTrace}");
-                }
-                finally
-                {
-                    Monitor.Exit(_criticalLock);
-                }
-               
-                string msg =  $"SQL proxy {(failed ? "FAILED TO TRANSFER" : "TRANSFERRED")} {DateTime.Now}, waitTime {waitTime}, forceStopAfterWaitTime {forceStopAfterWaitTime}";
-                if (failed)
-                    return BadRequest(msg);
-                else
-                    return Ok(msg);
-            }
-            else
-            {
-                Trace.WriteLine("SERVICE IS IN USE");
-                return BadRequest("SERVICE IS IN USE");
-            }
-        }
-
-        [HttpPost]
-        [Route("pausedtransfer")]
-        public IActionResult PausedTransfer([FromBody] ProxyConfig config, int waitTime = 5000, bool forceStopAfterWaitTime = false)
-        {
-            bool failed = false;
-            if (Monitor.TryEnter(_criticalLock, new TimeSpan(0, 0, 1)))
-            {
-                try
-                {
-                    if (Stop(waitTime, forceStopAfterWaitTime).IsOk())
-                    {
-                        PausedStart(config);
-                        Trace.WriteLine("SQL proxy TRANSFERRED");
-                    }
-                    else
-                    {
-                        Trace.WriteLine("SQL proxy FAILED TO TRANSFERRED");
-                        failed = true;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    failed = true;
-                    Trace.WriteLine($" {ex.Message} {ex.StackTrace}");
-                }
-                finally
-                {
-                    Monitor.Exit(_criticalLock);
-                }
-                string msg = $"SQL proxy {(failed ? "FAILED TO TRANSFER" : "TRANSFERRED")} {DateTime.Now}, waitTime {waitTime}, forceStopAfterWaitTime {forceStopAfterWaitTime}";
-                if (failed)
-                    return BadRequest(msg);
-                else
-                    return Ok(msg);
-            }
-            else
-            {
-                Trace.WriteLine("SERVICE IS IN USE");
-                return BadRequest("SERVICE IS IN USE");
-            }
-        }
-
+            OperationStatus.Ok => Ok(result.Message),
+            OperationStatus.Invalid => BadRequest(result.Message),
+            OperationStatus.Conflict => Conflict(result.Message),
+            _ => StatusCode(StatusCodes.Status500InternalServerError, result.Message),
+        };
     }
 }

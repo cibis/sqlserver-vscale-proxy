@@ -40,8 +40,18 @@ spec:
             secretKeyRef:
               name: mssql-secret
               key: SA_PASSWORD 
+        - name: TEST_USER_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: mssql-secret
+              key: TEST_USER_PASSWORD
         - name: MSSQL_TCP_PORT
-          value: "1433"              
+          value: "1433"
+        readinessProbe:
+          tcpSocket:
+            port: 1433
+          initialDelaySeconds: 20
+          periodSeconds: 10
         volumeMounts:
         - name: mssqldb
           mountPath: /var/opt/mssql        
@@ -66,7 +76,42 @@ spec:
       labels:
         app: mssql-proxy
     spec:
+      securityContext:
+        runAsNonRoot: true
       containers:
       - name: mssql-proxy
         image: mssql-proxy:latest
-        imagePullPolicy: Never     
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8080
+        - containerPort: 4433
+        env:
+        # Optional default connection string for the "is the database idle?" check, so that requests need not carry credentials.
+        - name: NETPROXY_DB_CONNECTION_STRING
+          valueFrom:
+            secretKeyRef:
+              name: mssql-secret
+              key: DB_CONNECTION_STRING
+              optional: true
+        resources:
+          requests:
+            memory: "64Mi"
+            cpu: "50m"
+          limits:
+            memory: "256Mi"
+            cpu: "500m"
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          periodSeconds: 5
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 15
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]

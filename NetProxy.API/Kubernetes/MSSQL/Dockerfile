@@ -1,7 +1,8 @@
 FROM mcr.microsoft.com/mssql/server:2022-latest
-ENV ACCEPT_EULA y
-ENV SA_PASSWORD "D<4KAgLJkD(v+8E333{;"
-COPY ./initdb.sql .
-COPY ./initdb.sh .
+ENV ACCEPT_EULA=Y
+# Secrets are NOT baked into the image: MSSQL_SA_PASSWORD and TEST_USER_PASSWORD must be provided at run time
+# (docker run -e ... / Kubernetes secret).
+COPY ./initdb.sql /initdb.sql
+COPY ./initdb.sh /initdb.sh
 EXPOSE 1433
-CMD /bin/bash ./initdb.sh
+CMD ["/bin/bash", "/initdb.sh"]

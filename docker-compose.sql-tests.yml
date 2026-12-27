@@ -1,0 +1,14 @@
+# Throw-away SQL Server for the opt-in SQL load tests (see readme.md, "Testing").
+#
+#   export SA_PASSWORD='<strong password>' TEST_USER_PASSWORD='<another password>'
+#   docker compose -f docker-compose.sql-tests.yml up -d --build
+#
+# Passwords come from your shell; nothing is stored in this file or in the image.
+services:
+  sql:
+    build: ./NetProxy.API/Kubernetes/MSSQL
+    ports:
+      - "14330:1433"
+    environment:
+      MSSQL_SA_PASSWORD: ${SA_PASSWORD:?set SA_PASSWORD}
+      TEST_USER_PASSWORD: ${TEST_USER_PASSWORD:?set TEST_USER_PASSWORD}
